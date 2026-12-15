@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -32,7 +33,14 @@ class MainActivity : Activity() {
         val size: Long
     )
 
-    private var adapter: VideoAdapter? = null
+    private val adapter by lazy { VideoAdapter() }
+
+    // Mendeteksi video baru/dihapus secara otomatis
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (hasPermission()) loadVideos()
+        }
+    }
 
     private val permission: String
         get() = if (Build.VERSION.SDK_INT >= 33)
@@ -40,33 +48,56 @@ class MainActivity : Activity() {
         else
             Manifest.permission.READ_EXTERNAL_STORAGE
 
+    private fun hasPermission() =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
-            loadVideos()
-        } else {
-            requestPermissions(arrayOf(permission), 1)
+        val list = findViewById<ListView>(R.id.list)
+        list.adapter = adapter
+        list.setOnItemClickListener { _, _, position, _ ->
+            startActivity(
+                Intent(this, PlayerActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    data = adapter.getItem(position).uri
+                }
+            )
         }
+
+        if (!hasPermission()) requestPermissions(arrayOf(permission), 1)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer
+        )
+        // Muat ulang setiap kali layar kembali dibuka
+        if (hasPermission()) loadVideos()
+    }
+
+    override fun onPause() {
+        contentResolver.unregisterContentObserver(observer)
+        super.onPause()
     }
 
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            loadVideos()
-        } else {
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
             findViewById<TextView>(R.id.empty).apply {
                 text = "Izin akses video diperlukan untuk menampilkan daftar video"
                 visibility = View.VISIBLE
             }
         }
+        // Jika izin diberikan, onResume akan memuat daftar video
     }
 
     override fun onDestroy() {
-        adapter?.shutdown()
+        adapter.shutdown()
         super.onDestroy()
     }
 
@@ -102,23 +133,16 @@ class MainActivity : Activity() {
         }
 
         findViewById<TextView>(R.id.count).text = "${videos.size} video"
-        findViewById<TextView>(R.id.empty).visibility =
-            if (videos.isEmpty()) View.VISIBLE else View.GONE
-
-        val list = findViewById<ListView>(R.id.list)
-        adapter = VideoAdapter(videos).also { list.adapter = it }
-        list.setOnItemClickListener { _, _, position, _ ->
-            startActivity(
-                Intent(this, PlayerActivity::class.java).apply {
-                    action = Intent.ACTION_VIEW
-                    data = videos[position].uri
-                }
-            )
+        findViewById<TextView>(R.id.empty).apply {
+            text = "Tidak ada video ditemukan"
+            visibility = if (videos.isEmpty()) View.VISIBLE else View.GONE
         }
+        adapter.submit(videos)
     }
 
-    private inner class VideoAdapter(private val items: List<Video>) : BaseAdapter() {
+    private inner class VideoAdapter : BaseAdapter() {
 
+        private var items: List<Video> = emptyList()
         private val executor = Executors.newFixedThreadPool(2)
         private val handler = Handler(Looper.getMainLooper())
         private val cache = object : LruCache<Long, Bitmap>(
@@ -132,6 +156,11 @@ class MainActivity : Activity() {
             val duration: TextView = v.findViewById(R.id.duration)
             val title: TextView = v.findViewById(R.id.title)
             val meta: TextView = v.findViewById(R.id.meta)
+        }
+
+        fun submit(newItems: List<Video>) {
+            items = newItems
+            notifyDataSetChanged()
         }
 
         override fun getCount() = items.size
