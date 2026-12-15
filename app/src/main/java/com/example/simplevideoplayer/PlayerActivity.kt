@@ -53,7 +53,10 @@ class PlayerActivity : Activity() {
         super.onStart()
         val uri = intent?.data ?: return finish()
         val factory = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        player = ExoPlayer.Builder(this, factory).build().also { p ->
+        player = ExoPlayer.Builder(this, factory)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .build().also { p ->
             playerView.player = p
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {

@@ -13,9 +13,7 @@
         app:show_timeout="3000"
         app:show_previous_button="false"
         app:show_next_button="false"
-        app:show_subtitle_button="false"
-        app:seek_back_increment="10000"
-        app:seek_forward_increment="10000" />
+        app:show_subtitle_button="false" />
 
     <LinearLayout
         android:id="@+id/top_bar"
